@@ -75,16 +75,34 @@ struct DylibInjector {
         let oldCommandSize: UInt32
     }
 
-    static func preflight(binary: URL, dylibPath: String) throws -> Report {
+    static func preflight(
+        binary: URL,
+        dylibPath: String,
+        architectures: Set<UInt32>? = nil
+    ) throws -> Report {
         let data = try Data(contentsOf: binary, options: .mappedIfSafe)
-        return report(for: try makeOperations(data: data, dylibPath: dylibPath))
+        return report(
+            for: try makeOperations(
+                data: data,
+                dylibPath: dylibPath,
+                architectures: architectures
+            )
+        )
     }
 
     @discardableResult
-    static func inject(binary: URL, dylibPath: String) throws -> Report {
+    static func inject(
+        binary: URL,
+        dylibPath: String,
+        architectures: Set<UInt32>? = nil
+    ) throws -> Report {
         // Validate every slice before opening the binary for writes.
         let data = try Data(contentsOf: binary, options: .mappedIfSafe)
-        let operations = try makeOperations(data: data, dylibPath: dylibPath)
+        let operations = try makeOperations(
+            data: data,
+            dylibPath: dylibPath,
+            architectures: architectures
+        )
         let injectionReport = report(for: operations)
 
         guard operations.contains(where: { $0.state == .needsInjection }) else {
@@ -137,16 +155,30 @@ struct DylibInjector {
             }
         }
 
-        return Set(parsedSlices.map(\.cpu))
+        return Set(parsedSlices.map { $0.cpu })
     }
 
-    private static func makeOperations(data: Data, dylibPath: String) throws -> [Operation] {
+    private static func makeOperations(
+        data: Data,
+        dylibPath: String,
+        architectures: Set<UInt32>?
+    ) throws -> [Operation] {
         guard !dylibPath.isEmpty, !dylibPath.utf8.contains(0) else {
             throw Error.invalidDylibPath
         }
 
         let command = try makeDylibCommand(path: dylibPath)
-        return try slices(in: data).map {
+        let parsedSlices = try slices(in: data)
+        let selectedSlices: [Slice]
+        if let architectures = architectures {
+            selectedSlices = parsedSlices.filter { architectures.contains($0.cpu) }
+        } else {
+            selectedSlices = parsedSlices
+        }
+        guard !selectedSlices.isEmpty else {
+            throw Error.invalidFile
+        }
+        return try selectedSlices.map {
             try operation(for: $0, data: data, command: command, dylibPath: dylibPath)
         }
     }
@@ -426,7 +458,7 @@ struct DylibInjector {
     }
 
     private static func report(for operations: [Operation]) -> Report {
-        Report(
+        return Report(
             injectedArchitectures: operations.compactMap {
                 $0.state == .needsInjection ? $0.slice.architectureName : nil
             },
@@ -474,6 +506,6 @@ struct DylibInjector {
     }
 
     private static func littleEndian<T: FixedWidthInteger>(_ value: T) -> Data {
-        withUnsafeBytes(of: value.littleEndian) { Data($0) }
+        return withUnsafeBytes(of: value.littleEndian) { Data($0) }
     }
 }

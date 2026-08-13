@@ -98,7 +98,14 @@ struct MenuInstaller {
             in: binary,
             expectedFileType: UInt32(MH_EXECUTE)
         )
-        let missing = executableArchitectures.subtracting(runtimeArchitectures)
+        let requiredArchitectures = hostArchitectures
+            .intersection(executableArchitectures)
+        guard !requiredArchitectures.isEmpty else {
+            throw Error.incompatibleRuntime(
+                missingArchitectures: hostArchitectures.map(architectureName).sorted()
+            )
+        }
+        let missing = requiredArchitectures.subtracting(runtimeArchitectures)
         guard missing.isEmpty else {
             throw Error.incompatibleRuntime(
                 missingArchitectures: missing.map(architectureName).sorted()
@@ -110,7 +117,11 @@ struct MenuInstaller {
             throw Error.appIsNotWritable(path: macOSDirectory.path)
         }
 
-        return try DylibInjector.preflight(binary: binary, dylibPath: loadPath)
+        return try DylibInjector.preflight(
+            binary: binary,
+            dylibPath: loadPath,
+            architectures: requiredArchitectures
+        )
     }
 
     @discardableResult
@@ -123,13 +134,7 @@ struct MenuInstaller {
 
         let executable = app.appendingPathComponent("Contents/MacOS/WeChat")
         if createBackup {
-            let backup = URL(fileURLWithPath: executable.path + ".wechattweak-backup")
-            if !FileManager.default.fileExists(atPath: backup.path) {
-                try FileManager.default.copyItem(at: executable, to: backup)
-                print("Backup created: \(backup.path)")
-            } else {
-                print("Backup exists: \(backup.path)")
-            }
+            try Backup.create(binary: executable, app: app)
         }
 
         let destination = app
@@ -144,7 +149,8 @@ struct MenuInstaller {
 
         let injector = try DylibInjector.inject(
             binary: executable,
-            dylibPath: loadPath
+            dylibPath: loadPath,
+            architectures: hostArchitectures
         )
         return Report(
             destination: destination,
@@ -162,5 +168,15 @@ struct MenuInstaller {
         default:
             return String(format: "cpu-0x%08x", cpu)
         }
+    }
+
+    private static var hostArchitectures: Set<UInt32> {
+#if arch(x86_64)
+        return [UInt32(CPU_TYPE_X86_64)]
+#elseif arch(arm64)
+        return [UInt32(CPU_TYPE_ARM64)]
+#else
+        return []
+#endif
     }
 }

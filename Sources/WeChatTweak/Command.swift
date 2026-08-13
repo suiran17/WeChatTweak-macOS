@@ -11,7 +11,7 @@ struct Command {
         let plans: [Patcher.Plan]
 
         var changedBinaries: [URL] {
-            plans.filter(\.hasChanges).map(\.binary)
+            return plans.filter { $0.hasChanges }.map { $0.binary }
         }
     }
 
@@ -51,7 +51,7 @@ struct Command {
         dryRun: Bool,
         createBackup: Bool
     ) throws -> PatchResult {
-        let grouped = Dictionary(grouping: config.targets, by: \.binary)
+        let grouped = Dictionary(grouping: config.targets) { $0.binary }
         var plans: [Patcher.Plan] = []
 
         // Every target in every binary is planned and byte-validated before the
@@ -70,7 +70,7 @@ struct Command {
 
         if createBackup {
             for binary in result.changedBinaries {
-                try backup(binary: binary)
+                try Backup.create(binary: binary, app: app)
             }
         }
         for plan in plans {
@@ -115,16 +115,6 @@ struct Command {
             throw Error.unsafeBinaryPath(relativePath)
         }
         return binary
-    }
-
-    private static func backup(binary: URL) throws {
-        let backup = URL(fileURLWithPath: binary.path + ".wechattweak-backup")
-        guard !FileManager.default.fileExists(atPath: backup.path) else {
-            print("Backup exists: \(backup.path)")
-            return
-        }
-        try FileManager.default.copyItem(at: binary, to: backup)
-        print("Backup created: \(backup.path)")
     }
 
     private static func printPlan(_ result: PatchResult) {

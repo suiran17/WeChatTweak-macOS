@@ -26,13 +26,6 @@ static id WCTSendObject(id object, SEL selector) {
     return ((id (*)(id, SEL))objc_msgSend)(object, selector);
 }
 
-static id WCTSendObjectWithObject(id object, SEL selector, id value) {
-    if (object == nil || ![object respondsToSelector:selector]) {
-        return nil;
-    }
-    return ((id (*)(id, SEL, id))objc_msgSend)(object, selector, value);
-}
-
 static uint32_t WCTSendUInt32(id object, SEL selector) {
     if (object == nil || ![object respondsToSelector:selector]) {
         return 0;

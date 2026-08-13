@@ -36,7 +36,7 @@ struct Patcher {
         let operations: [Operation]
 
         var hasChanges: Bool {
-            operations.contains { $0.state == .ready }
+            return operations.contains { $0.state == .ready }
         }
     }
 
@@ -281,21 +281,21 @@ struct Patcher {
     }
 
     private static func hex(_ value: UInt64) -> String {
-        String(format: "0x%llx", value)
+        return String(format: "0x%llx", value)
     }
 
     private static func hex(_ data: Data) -> String {
-        data.map { String(format: "%02X", $0) }.joined()
+        return data.map { String(format: "%02X", $0) }.joined()
     }
 }
 
 private extension Data {
     func uint32LE(at offset: Int) -> UInt32 {
-        uint32(at: offset, littleEndian: true)
+        return uint32(at: offset, littleEndian: true)
     }
 
     func uint32BE(at offset: Int) -> UInt32 {
-        uint32(at: offset, littleEndian: false)
+        return uint32(at: offset, littleEndian: false)
     }
 
     func uint32(at offset: Int, littleEndian: Bool) -> UInt32 {
@@ -307,7 +307,7 @@ private extension Data {
     }
 
     func uint64LE(at offset: Int) -> UInt64 {
-        uint64(at: offset, littleEndian: true)
+        return uint64(at: offset, littleEndian: true)
     }
 
     func uint64(at offset: Int, littleEndian: Bool) -> UInt64 {

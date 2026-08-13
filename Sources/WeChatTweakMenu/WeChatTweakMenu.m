@@ -1,10 +1,11 @@
 #import "WeChatTweakMenu.h"
+#import "MultipleInstances.h"
 #import "RecallMarker.h"
 
 #import <AppKit/AppKit.h>
 #import <dispatch/dispatch.h>
 
-NSString * const WeChatTweakMenuRuntimeVersion = @"2.3.7-28632+269341";
+NSString * const WeChatTweakMenuRuntimeVersion = @"2.3.9-mojave-x86-28632+269341";
 
 static NSString * const WCTRootMenuIdentifier = @"com.sunnyyoung.WeChatTweak.menu";
 
@@ -173,6 +174,7 @@ static NSTextField *WCTLabel(NSString *text, NSFont *font, NSColor *color) {
     rootItem.identifier = WCTRootMenuIdentifier;
     rootItem.submenu = tweakMenu;
     [mainMenu addItem:rootItem];
+    NSLog(@"[WeChatTweak] Tweak menu installed");
 }
 
 - (NSView *)statusRowWithTitle:(NSString *)title detail:(NSString *)detail {
@@ -270,12 +272,18 @@ static NSTextField *WCTLabel(NSString *text, NSFont *font, NSColor *color) {
                 WCTText(@"微信的后台更新检查与自动下载已被禁用。",
                         @"Background update checks and automatic downloads are disabled.")];
     }
-    NSView *instances = [self
-        statusRowWithTitle:
-            WCTText(@"微信多开入口 · 已启用", @"Multiple-Account Launcher · Enabled")
-                    detail:
-            WCTText(@"可从 Tweak 菜单启动另一个独立微信实例。",
-                    @"Use the Tweak menu to start another WeChat instance.")];
+    BOOL multipleInstancesAvailable =
+        !WCTIsLegacyBuild() || WCTMultipleInstancesIsAvailable();
+    NSString *instancesTitle = multipleInstancesAvailable
+        ? WCTText(@"微信多开入口 · 已启用", @"Multiple-Account Launcher · Enabled")
+        : WCTText(@"微信多开 Hook 未安装", @"Multiple-Instance Hook Not Installed");
+    NSString *instancesDetail = multipleInstancesAvailable
+        ? WCTText(@"可从 Tweak 菜单启动另一个独立微信实例。",
+                  @"Use the Tweak menu to start another WeChat instance.")
+        : WCTText(@"当前微信构建与多开 Hook 不匹配。",
+                  @"The current WeChat build does not match the multiple-instance hook.");
+    NSView *instances = [self statusRowWithTitle:instancesTitle
+                                          detail:instancesDetail];
 
     NSButton *launchButton =
         [NSButton buttonWithTitle:
@@ -283,6 +291,7 @@ static NSTextField *WCTLabel(NSString *text, NSFont *font, NSColor *color) {
                           target:self
                           action:@selector(launchAnotherAccount:)];
     launchButton.bezelStyle = NSBezelStyleRounded;
+    launchButton.enabled = multipleInstancesAvailable;
 
     NSTextField *note = WCTLabel(
         [WCTAdaptationTitle() stringByAppendingString:
@@ -354,23 +363,20 @@ static NSTextField *WCTLabel(NSString *text, NSFont *font, NSColor *color) {
 - (void)launchAnotherAccount:(nullable id)sender {
     (void)sender;
     NSURL *applicationURL = NSBundle.mainBundle.bundleURL;
-    NSWorkspaceOpenConfiguration *configuration =
-        NSWorkspaceOpenConfiguration.configuration;
-    configuration.createsNewApplicationInstance = YES;
-    configuration.activates = YES;
+    NSError *error = nil;
 
-    [NSWorkspace.sharedWorkspace
-        openApplicationAtURL:applicationURL
-               configuration:configuration
-           completionHandler:
-               ^(NSRunningApplication *application, NSError *error) {
-                   (void)application;
-                   if (error != nil) {
-                       dispatch_async(dispatch_get_main_queue(), ^{
-                           [self showError:error];
-                       });
-                   }
-               }];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSRunningApplication *application = [NSWorkspace.sharedWorkspace
+        launchApplicationAtURL:applicationURL
+                        options:NSWorkspaceLaunchNewInstance
+                  configuration:@{}
+                          error:&error];
+#pragma clang diagnostic pop
+
+    if (application == nil) {
+        [self showError:error];
+    }
 }
 
 - (void)showAbout:(nullable id)sender {
@@ -408,6 +414,7 @@ void WeChatTweakMenuInstall(void) {
 
 __attribute__((constructor))
 static void WCTBootstrapMenu(void) {
+    WCTMultipleInstancesInstall();
     WCTRecallMarkerInstall();
     WeChatTweakMenuInstall();
 }
