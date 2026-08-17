@@ -5,7 +5,10 @@
 #import <objc/runtime.h>
 
 static NSString * const WCTLegacySupportedBuild = @"28632";
+static NSString * const WCTLegacyRecalledServerIDsKey =
+    @"WeChatTweak.RecalledServerIDs";
 static const NSInteger WCTLegacyRecallLabelTag = 9527;
+static const NSUInteger WCTLegacyMaximumRecalledServerIDs = 4096;
 
 typedef void (*WCTDeleteMessageIMP)(id, SEL, NSString *, id);
 typedef void (*WCTPopulateMessageIMP)(id, SEL, id);
@@ -18,6 +21,7 @@ static WCTLayoutIMP WCTOriginalLayout;
 static WCTPromptMessageIMP WCTOriginalPromptMessage;
 static BOOL WCTLegacyHooksInstalled;
 static BOOL WCTLegacyInstallFinished;
+static NSMutableOrderedSet<NSNumber *> *WCTLegacyRecalledServerIDs;
 
 static id WCTSendObject(id object, SEL selector) {
     if (object == nil || ![object respondsToSelector:selector]) {
@@ -56,8 +60,56 @@ static BOOL WCTSendBool(id object, SEL selector) {
 
 static BOOL WCTLegacyMessageIsMarked(id message) {
     int64_t serverID = WCTSendInt64(message, NSSelectorFromString(@"mesSvrID"));
-    uint32_t localID = WCTSendUInt32(message, NSSelectorFromString(@"mesLocalID"));
-    return serverID != 0 && localID != 0 && serverID == (int64_t)localID;
+    if (serverID == 0) {
+        return NO;
+    }
+
+    @synchronized (WCTLegacyRecalledServerIDs) {
+        return [WCTLegacyRecalledServerIDs containsObject:@(serverID)];
+    }
+}
+
+static void WCTLegacyRecordRecalledMessage(id message) {
+    int64_t serverID = WCTSendInt64(message, NSSelectorFromString(@"mesSvrID"));
+    if (serverID == 0) {
+        return;
+    }
+
+    NSArray<NSNumber *> *snapshot = nil;
+    @synchronized (WCTLegacyRecalledServerIDs) {
+        NSNumber *value = @(serverID);
+        if ([WCTLegacyRecalledServerIDs containsObject:value]) {
+            return;
+        }
+        [WCTLegacyRecalledServerIDs addObject:value];
+        if (WCTLegacyRecalledServerIDs.count > WCTLegacyMaximumRecalledServerIDs) {
+            [WCTLegacyRecalledServerIDs removeObjectAtIndex:0];
+        }
+        snapshot = WCTLegacyRecalledServerIDs.array;
+    }
+
+    [NSUserDefaults.standardUserDefaults setObject:snapshot
+                                             forKey:WCTLegacyRecalledServerIDsKey];
+}
+
+static void WCTLegacyLoadRecalledServerIDs(void) {
+    NSArray *stored =
+        [NSUserDefaults.standardUserDefaults arrayForKey:WCTLegacyRecalledServerIDsKey];
+    WCTLegacyRecalledServerIDs = [NSMutableOrderedSet orderedSet];
+    if (![stored isKindOfClass:NSArray.class]) {
+        return;
+    }
+
+    NSUInteger start = stored.count > WCTLegacyMaximumRecalledServerIDs
+        ? stored.count - WCTLegacyMaximumRecalledServerIDs
+        : 0;
+    for (NSUInteger index = start; index < stored.count; index++) {
+        id value = stored[index];
+        if ([value respondsToSelector:@selector(longLongValue)] &&
+            [value longLongValue] != 0) {
+            [WCTLegacyRecalledServerIDs addObject:@([value longLongValue])];
+        }
+    }
 }
 
 static NSTextField *WCTLegacyRecallLabel(NSView *cell, BOOL create) {
@@ -99,25 +151,16 @@ static void WCTLegacyDeleteMessage(
         return;
     }
 
-    uint32_t localID = WCTSendUInt32(message, NSSelectorFromString(@"mesLocalID"));
-    if (localID == 0 ||
-        ![message respondsToSelector:NSSelectorFromString(@"setMesSvrID:")]) {
-        // An unknown message layout must fall back to WeChat instead of
-        // corrupting its database.
+    int64_t serverID = WCTSendInt64(message, NSSelectorFromString(@"mesSvrID"));
+    if (serverID == 0) {
+        // Without the stable server ID we cannot safely preserve recall state.
         WCTOriginalDeleteMessage(self, selector, session, message);
         return;
     }
 
-    ((void (*)(id, SEL, int64_t))objc_msgSend)(
-        message,
-        NSSelectorFromString(@"setMesSvrID:"),
-        (int64_t)localID
-    );
-
-    SEL modify = NSSelectorFromString(@"ModifyMsgData:msgData:");
-    if ([self respondsToSelector:modify]) {
-        ((void (*)(id, SEL, id, id))objc_msgSend)(self, modify, session, message);
-    }
+    // Keep mesSvrID and all voice metadata intact. Playback, download, and
+    // transcription use this identity to find the original voice resource.
+    WCTLegacyRecordRecalledMessage(message);
 
     dispatch_async(dispatch_get_main_queue(), ^{
         SEL notifyDelete =
@@ -299,6 +342,7 @@ BOOL WCTLegacyRecallMarkerSupportsCurrentBuild(void) {
 void WCTLegacyRecallMarkerInstall(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
+        WCTLegacyLoadRecalledServerIDs();
         WCTTryInstallLegacyHooks(100);
     });
 }

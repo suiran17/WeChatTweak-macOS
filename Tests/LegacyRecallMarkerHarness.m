@@ -102,6 +102,8 @@ static void WCTRequire(BOOL condition, NSString *message) {
 
 int main(void) {
     @autoreleasepool {
+        [NSUserDefaults.standardUserDefaults
+            removeObjectForKey:@"WeChatTweak.RecalledServerIDs"];
         WCTLegacyRecallMarkerInstall();
         WCTRequire(WCTLegacyRecallMarkerIsAvailable(), @"hooks did not install");
 
@@ -109,11 +111,15 @@ int main(void) {
         WCTTestMessage *remote = [[WCTTestMessage alloc] init];
         remote.mesLocalID = 42;
         remote.mesSvrID = 9001;
+        // Simulate the unchanged message already present in WeChat's database.
+        service.storedMessage = remote;
         [service DelRevokedMsg:@"friend" msgData:remote];
 
         WCTRequire(service.originalDeleteCount == 0, @"remote recall was deleted");
-        WCTRequire(remote.mesSvrID == 42, @"remote recall was not marked");
-        WCTRequire(service.modifiedCount == 1, @"marked message was not persisted");
+        WCTRequire(remote.mesSvrID == 9001,
+                   @"remote recall changed the original server ID");
+        WCTRequire(service.modifiedCount == 0,
+                   @"remote recall rewrote the stored message");
 
         NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:0.2];
         while (service.notifiedAddCount == 0 &&
